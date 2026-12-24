@@ -16,4 +16,3 @@ set_option exponentiation.threshold 1000000
 #benchmark "gcd/1000" in example : Nat.gcd (3 ^ 1000) (5 ^ 1000) = 1 := by decide
 #benchmark "gcd/10000" in example : Nat.gcd (3 ^ 10000) (5 ^ 10000) = 1 := by decide
 #benchmark "gcd/100000" in example : Nat.gcd (3 ^ 100000) (5 ^ 100000) = 1 := by decide
-#benchmark "gcd/1000000" in example : Nat.gcd (3 ^ 1000000) (5 ^ 1000000) = 1 := by decide
