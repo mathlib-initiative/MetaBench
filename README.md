@@ -5,6 +5,8 @@ A library for benchmarking Lean metaprograms.
 The `#benchmark` command is used with a `theorem` or `example` and measures wall-clock time and
 heartbeats for elaborating the goal, constructing the proof, and kernel-checking.
 
+MetaBench is supported on Lean v4.38 or later.
+
 ## Quickstart
 
 ```lean
