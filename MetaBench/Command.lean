@@ -188,6 +188,28 @@ meta def awaitPendingKernelChecks : CoreM Unit := do
   let env ← getEnv
   discard <| IO.lazyPure fun _ => env.toKernelEnv
 
+/-- Count the number of heartbeats the kernel uses to check the proof of `thm` against its statement.
+
+Since Lean v4.38.0 `addDecl` restores the heartbeat count when it returns (lean4#16548) so we cannot
+measure kernel heartbeat counts by measuring before and after `kernelCheck`. Instead we measure
+before and after a sharing and a call of `Kernel.check` with a specific lambda that repeats the
+steps the kernel performs in `environment::add_theorem`.
+-/
+meta def countKernelHeartbeats (thm : TheoremVal) : TermElabM Nat := do
+  let env ← getEnv
+  let before ← IO.getNumHeartbeats
+  let result ← IO.lazyPure fun _ =>
+    let (value, type) := ShareCommon.shareCommon (thm.value, thm.type)
+    -- Pass `fun (_ : thm.type) => (fun (h : type) => h) value` to the kernel which then checks the
+    -- original `thm.type`, then the shared `type`, then the shared `value`, then checks that the
+    -- type of `value` against `type`.
+    Kernel.check env {} <|
+      .lam `_ thm.type (.app (.lam `h type (.bvar 0) .default) value) .default
+  let after ← IO.getNumHeartbeats
+  match result with
+  | .ok _ => return after - before
+  | .error ex => throwKernelException ex
+
 structure Spec where
   addDecl? : Bool
   declName : Name
@@ -226,6 +248,11 @@ meta def runSample (spec : Spec) (instrCounter? : Option Perf.InstrCounter) :
     TermElabM (PhaseSamples × TheoremVal) :=
   Core.withCurrHeartbeats (samplePhases spec instrCounter?)
 
+/-- `ps` with `n` as the heartbeats of its kernel phase. -/
+meta def setKernelHeartbeats (ps : PhaseSamples) (n : Nat) : PhaseSamples := fun
+  | .kernel => { ps .kernel with heartbeats := n }
+  | phase => ps phase
+
 structure BenchRun where
   thm : TheoremVal
   warmup : PhaseSamples
@@ -249,13 +276,18 @@ meta def runBenchmark (spec : Spec) (instrCounter? : Option Perf.InstrCounter) :
     (Kernel.getDiagnostics (← getEnv)).unfoldCounter
   modifyThe Core.State fun s => { s with messages }
   setInfoState info
+  let warmup := setKernelHeartbeats warmup (← countKernelHeartbeats thm)
 
   let mut samples : Array PhaseSamples := #[]
+  let mut kernelHeartbeats? : Option Nat := none
   for _ in [0:iters] do
     -- Each iteration starts as a fresh declaration would do, where the elaborator caches are empty
     -- and `initEnv` is without the auxiliary lemmas the warmup added.
-    let (ps, _) ← withoutModifyingState <| withEnv initEnv <| withFreshCache <| runSample spec instrCounter?
-    samples := samples.push ps
+    let (ps, kernelHeartbeats) ← withoutModifyingState <| withEnv initEnv <| withFreshCache do
+      let (ps, thm) ← runSample spec instrCounter?
+      return (ps, ← kernelHeartbeats?.getDM (countKernelHeartbeats thm))
+    kernelHeartbeats? := some kernelHeartbeats
+    samples := samples.push (setKernelHeartbeats ps kernelHeartbeats)
   return { thm, warmup, iters := samples, auxUnfolds }
 
 meta def parseDecl (decl : TSyntax ``Parser.Command.declaration) : CommandElabM Spec := do
